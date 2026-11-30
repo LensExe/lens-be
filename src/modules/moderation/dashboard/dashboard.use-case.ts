@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { EntityManager } from 'typeorm';
+import { In, type EntityManager } from 'typeorm';
 import { EntitySchemas } from '@shared/database';
 import { currentUser, role } from '@shared/common/access';
 import type { Actor } from '@shared/platform/auth/actor';
@@ -195,6 +195,11 @@ export class ModerationDashboardUseCases {
         .addOrderBy('subscription.id', 'ASC')
         .getMany(),
     ]);
+    const planIds = [...new Set(subscriptions.map(({ plan_id }) => plan_id))];
+    const plans = planIds.length
+      ? await s.findBy(EntitySchemas.photographer_plans, { id: In(planIds) })
+      : [];
+    const planById = new Map(plans.map((plan) => [plan.id, plan]));
     const bytesByUser = new Map(
       mediaRows.map((row) => [row.user_id, Number(row.total_bytes)]),
     );
@@ -230,13 +235,19 @@ export class ModerationDashboardUseCases {
         activeSubscription ? subscription?.plan_snapshot : undefined
       ) as { code?: string; features?: unknown[] } | undefined;
       const planCode = snapshot?.code?.toLowerCase() ?? 'free';
+      const currentPlan = subscription
+        ? planById.get(subscription.plan_id)
+        : undefined;
       const plan = planCode.includes('studio')
         ? 'studio'
         : planCode.includes('pro')
           ? 'pro'
           : 'free';
-      const features = Array.isArray(snapshot?.features)
-        ? snapshot.features
+      // The admin storage report should reflect edits to the current plan.
+      // A subscription snapshot records purchase-time entitlements and may be
+      // stale after an admin changes the plan's quota.
+      const features = activeSubscription
+        ? (currentPlan?.features ?? snapshot?.features ?? [])
         : [];
       let quotaBytes: number | null = null;
       try {
